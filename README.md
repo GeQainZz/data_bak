@@ -45,7 +45,7 @@ systemctl reload cron    # cron 每分钟自动读 /etc/cron.d，reload 可即�
 ## 部署一台新机器（5 步）
 ```bash
 # 1) 拉代码
-git clone <your-repo-url> /data_bak && cd /data_bak
+git clone git@github.com:GeQainZz/data_bak.git /data_bak && cd /data_bak
 
 # 2) 生成配置(只需改本机相关项)
 cp openlist-backup.conf.example openlist-backup.conf
