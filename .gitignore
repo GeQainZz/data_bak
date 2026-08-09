@@ -1,0 +1,11 @@
+# 实际配置(每机不同)
+openlist-backup.conf
+
+# 凭据
+.secrets/
+
+# 运行态
+staging/
+logs/
+*.log
+*.tar.gz

@@ -1,0 +1,6 @@
+# OpenList 每日备份
+# 部署: cp /data_bak/cron.d/openlist-backup /etc/cron.d/openlist-backup && systemctl reload cron
+# 服务器时区 UTC; 20:00 UTC = 次日 04:00 Asia/Taipei(UTC+8)
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+0 20 * * * root /data_bak/openlist-backup.sh >> /data_bak/logs/openlist-backup.log 2>&1

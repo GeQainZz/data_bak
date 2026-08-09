@@ -1,0 +1,30 @@
+# ============================================================
+#  OpenList 每日备份 配置模板
+#  复制为 openlist-backup.conf 并填入本机实际值
+# ============================================================
+
+# ---------- 备份目标 ----------
+SOURCE_DIR="/data"
+STAGING_DIR="/data_bak/staging"
+
+# ---------- 远端 OpenList ----------
+WEBDAV_URL="https://openlist.miuctl.de/dav"
+REMOTE_FOLDER="hostdzire-in-127.0.0.1"   # 改成本机: <标签>-<公网IP>
+BACKUP_NAME="hostdzire-in"
+
+# ---------- 保留策略 ----------
+KEEP_LOCAL_DAYS=3
+KEEP_REMOTE_DAYS=30
+MAX_RETRY=3
+BACKUP_TZ="Asia/Taipei"
+
+# ---------- OpenList 账号 ----------
+OPENLIST_USER="vpsbak"
+OPENLIST_PASS_FILE="/data_bak/.secrets/openlist-pass.txt"
+# OPENLIST_PASS="明文密码"
+
+# ---------- Telegram 通知 ----------
+TG_BOT_TOKEN_FILE="/data_bak/.secrets/tg-bot-token.txt"
+TG_CHAT_ID_FILE="/data_bak/.secrets/tg-chat-id.txt"
+# TG_BOT_TOKEN=""  TG_CHAT_ID=""
+TG_NOTIFY_ON_SUCCESS=true
