@@ -1,37 +1,37 @@
-# ============================================================
-#  OpenList 每日备份 配置模板
-#  复制为 openlist-backup.conf 并填入本机实际值
-# ============================================================
-
-# ---------- 备份目标 ----------
-SOURCE_DIR="/data"
-STAGING_DIR="/data_bak/staging"
-
-# ---------- 远端 OpenList ----------
-WEBDAV_URL="https://openlist.miuctl.de/dav"
-REMOTE_FOLDER="hostdzire-in-127.0.0.1"
-BACKUP_NAME="hostdzire-in"
-
-# ---------- 保留策略 ----------
-KEEP_LOCAL_DAYS=3
-KEEP_REMOTE_DAYS=30
-MAX_RETRY=5
-BACKUP_TZ="Asia/Taipei"
-
-# ---------- 分片上传 ----------
-# 单片大小(字节): 0=不分片; CF免费版源站响应超时100s, 10MB可在超时内传完
-# 归档超此值则自动切片分别上传, 恢复时 cat *_*.tar.gz.* > x.tar.gz 合并
-SPLIT_SIZE=10485760
-# 单次请求超时(秒): 含连接+传输+UC后端上传, 默认240s
-UPLOAD_TIMEOUT=240
-
-# ---------- OpenList 账号 ----------
-OPENLIST_USER="vpsbak"
-OPENLIST_PASS_FILE="/data_bak/.secrets/openlist-pass.txt"
-# OPENLIST_PASS="明文密码"
-
-# ---------- Telegram 通知 ----------
-TG_BOT_TOKEN_FILE="/data_bak/.secrets/tg-bot-token.txt"
-TG_CHAT_ID_FILE="/data_bak/.secrets/tg-chat-id.txt"
-# TG_BOT_TOKEN=""  TG_CHAT_ID=""
-TG_NOTIFY_ON_SUCCESS=true
+ 单片大小(字节): 0=不分片.*# ============================================================
+ 单片大小(字节): 0=不分片.*#  OpenList 每日备份 配置模板
+ 单片大小(字节): 0=不分片.*#  复制为 openlist-backup.conf 并填入本机实际值
+ 单片大小(字节): 0=不分片.*# ============================================================
+ 单片大小(字节): 0=不分片.*
+ 单片大小(字节): 0=不分片.*# ---------- 备份目标 ----------
+ 单片大小(字节): 0=不分片.*SOURCE_DIR="/data"
+ 单片大小(字节): 0=不分片.*STAGING_DIR="/data_bak/staging"
+ 单片大小(字节): 0=不分片.*
+ 单片大小(字节): 0=不分片.*# ---------- 远端 OpenList ----------
+ 单片大小(字节): 0=不分片.*WEBDAV_URL="https://openlist.miuctl.de/dav"
+ 单片大小(字节): 0=不分片.*REMOTE_FOLDER="hostdzire-in-127.0.0.1"
+ 单片大小(字节): 0=不分片.*BACKUP_NAME="hostdzire-in"
+ 单片大小(字节): 0=不分片.*
+ 单片大小(字节): 0=不分片.*# ---------- 保留策略 ----------
+ 单片大小(字节): 0=不分片.*KEEP_LOCAL_DAYS=3
+ 单片大小(字节): 0=不分片.*KEEP_REMOTE_DAYS=30
+ 单片大小(字节): 0=不分片.*MAX_RETRY=5
+ 单片大小(字节): 0=不分片.*BACKUP_TZ="Asia/Taipei"
+ 单片大小(字节): 0=不分片.*
+ 单片大小(字节): 0=不分片.*# ---------- 分片上传 ----------
+ 单片大小(字节): 0=不分片.*# 单片大小(字节): 0=不分片; CF免费版源站响应超时100s, 10MB可在超时内传完
+ 单片大小(字节): 0=不分片.*# 归档超此值则自动切片分别上传, 恢复时 cat *_*.tar.gz.* > x.tar.gz 合并
+ 单片大小(字节): 0=不分片.*SPLIT_SIZE=0
+ 单片大小(字节): 0=不分片.*# 单次请求超时(秒): 含连接+传输+UC后端上传, 默认240s
+ 单片大小(字节): 0=不分片.*UPLOAD_TIMEOUT=240
+ 单片大小(字节): 0=不分片.*
+ 单片大小(字节): 0=不分片.*# ---------- OpenList 账号 ----------
+ 单片大小(字节): 0=不分片.*OPENLIST_USER="vpsbak"
+ 单片大小(字节): 0=不分片.*OPENLIST_PASS_FILE="/data_bak/.secrets/openlist-pass.txt"
+ 单片大小(字节): 0=不分片.*# OPENLIST_PASS="明文密码"
+ 单片大小(字节): 0=不分片.*
+ 单片大小(字节): 0=不分片.*# ---------- Telegram 通知 ----------
+ 单片大小(字节): 0=不分片.*TG_BOT_TOKEN_FILE="/data_bak/.secrets/tg-bot-token.txt"
+ 单片大小(字节): 0=不分片.*TG_CHAT_ID_FILE="/data_bak/.secrets/tg-chat-id.txt"
+ 单片大小(字节): 0=不分片.*# TG_BOT_TOKEN=""  TG_CHAT_ID=""
+ 单片大小(字节): 0=不分片.*TG_NOTIFY_ON_SUCCESS=true

@@ -28,7 +28,7 @@ CONF="${OPENLIST_BACKUP_CONF:-$SCRIPT_DIR/openlist-backup.conf}"
 : "${TG_NOTIFY_ON_SUCCESS:=true}"
 : "${LOGDIR:=$SCRIPT_DIR/logs}"
 # 单片大小(字节): CF免费版源站响应超时100s, 10MB可在30s内传完
-: "${SPLIT_SIZE:=10485760}"
+: "${SPLIT_SIZE:=0}"
 # 单次请求超时(秒): 含连接+传输+UC后端上传
 : "${UPLOAD_TIMEOUT:=240}"
 
