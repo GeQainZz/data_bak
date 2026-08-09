@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # OpenList 每日备份: 压缩 SOURCE_DIR -> 上传 WebDAV -> 可选 Telegram 通知
 # 配置在同目录 openlist-backup.conf; 改 conf 即可, 无需动脚本。
+# 支持自动分卷: 归档超过 SPLIT_SIZE 则切片上传, 绕过 Cloudflare 请求体限制。
+# 恢复: cat <name>_*.tar.gz.* > x.tar.gz && tar xzf x.tar.gz   (单片无需合并)
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,6 +27,8 @@ CONF="${OPENLIST_BACKUP_CONF:-$SCRIPT_DIR/openlist-backup.conf}"
 : "${TG_CHAT_ID:=}"
 : "${TG_NOTIFY_ON_SUCCESS:=true}"
 : "${LOGDIR:=$SCRIPT_DIR/logs}"
+# 单片大小(字节): 0=不分片; CF 免费版约100MB, 留余量设90MB
+: "${SPLIT_SIZE:=94371840}"
 
 mkdir -p "$STAGING_DIR" "$LOGDIR"
 
@@ -36,12 +40,13 @@ START_TS=$(date +%s)
 
 log() { local m="[$(date '+%F %T')] $*"; echo "$m"; logger -t "openlist-backup" "$*"; }
 
-resolve_file() {  # 裸值读取: 取文件首行, 去尾部空白
-  local f="$1"; [ -n "$f" ] && [ -f "$f" ] && head -n1 "$f" | tr -d '\r\n' | sed -E 's/[[:space:]]+$//'
+resolve_file() {
+  local f="$1"
+  [ -n "$f" ] && [ -f "$f" ] && head -n1 "$f" | tr -d '\r\n' | sed -E 's/[[:space:]]+$//'
 }
 die() {
   log "ERROR: $*"
-  tg_notify "● 备份失败" "$*" false
+  tg_notify "备份失败" "$*" false
   exit 1
 }
 
@@ -50,29 +55,29 @@ tg_resolve() {
   TG_TOKEN_VAL="${TG_BOT_TOKEN:-$(resolve_file "$TG_BOT_TOKEN_FILE")}"
   TG_CHAT_VAL="${TG_CHAT_ID:-$(resolve_file "$TG_CHAT_ID_FILE")}"
 }
-tg_send() {  # 发单条 text
+tg_send() {
   [ -z "$TG_TOKEN_VAL" ] || [ -z "$TG_CHAT_VAL" ] && return 0
   curl -s --max-time 20 -X POST "https://api.telegram.org/bot${TG_TOKEN_VAL}/sendMessage" \
     -d chat_id="$TG_CHAT_VAL" -d text="$1" -d parse_mode=HTML \
     -d disable_web_page_preview=true -o /dev/null 2>/dev/null || true
 }
-tg_notify() {  # title, detail, success_bool
+tg_notify() {
   local title="$1" detail="$2" ok="${3:-true}"
   [ -z "$TG_TOKEN_VAL" ] || [ -z "$TG_CHAT_VAL" ] && return 0
   [ "$ok" = "false" ] || [ "$TG_NOTIFY_ON_SUCCESS" = "true" ] || return 0
-  local emoji="✅"; [ "$ok" = "false" ] && emoji="❌"
-  local dur=$(( $(date +%s) - START_TS ))
+  local emoji="✅" dur
+  [ "$ok" = "false" ] && emoji="❌"
+  dur=$(( $(date +%s) - START_TS ))
+  local NL=$'\n'
   local msg="<b>${emoji} OpenList 备份 ${title}</b>"
-  msg+=$'\n'"<b>主机:</b> ${REMOTE_FOLDER}"
-  msg+=$'\n'"<b>源:</b> ${SOURCE_DIR}"
-  msg+=$'\n'"<b>目标:</b> ${REMOTE_FOLDER_URL}/"
-  [ -n "${ARCHIVE:-}" ] && msg+=$'\n'"<b>归档:</b> ${ARCHIVE} (${SZ:-?}B)"
-  [ -n "${code:-}" ] && msg+=$'\n'"<b>HTTP:</b> ${code}"
-  msg+=$'\n'"<b>耗时:</b> ${dur}s"
-  [ -n "$detail" ] && msg+=$'\n'"<b>详情:</b> ${detail}"
-  msg+=$'\n'"<i>$(TZ="$BACKUP_TZ" date '+%F %T %Z')</i>"
+  msg="${msg}${NL}<b>主机:</b> ${REMOTE_FOLDER}"
+  msg="${msg}${NL}<b>源:</b> ${SOURCE_DIR}"
+  msg="${msg}${NL}<b>目标:</b> ${REMOTE_FOLDER_URL}/"
+  [ -n "${ARCHIVE:-}" ] && msg="${msg}${NL}<b>归档:</b> ${ARCHIVE} (${SZ:-?}B, ${N_PARTS:-1}片)"
+  msg="${msg}${NL}<b>耗时:</b> ${dur}s"
+  [ -n "$detail" ] && msg="${msg}${NL}<b>详情:</b> ${detail}"
+  msg="${msg}${NL}<i>$(TZ="$BACKUP_TZ" date '+%F %T %Z')</i>"
   tg_send "$msg"
-  [ "$ok" = "false" ] && STATUS_FINAL="FAIL" || STATUS_FINAL="OK"
 }
 
 log "src=$SOURCE_DIR remote=$REMOTE_FOLDER_URL user=$OPENLIST_USER tz=$BACKUP_TZ"
@@ -83,7 +88,7 @@ PASS="${OPENLIST_PASS:-$(resolve_file "$OPENLIST_PASS_FILE")}"
 tg_resolve
 [ -n "$TG_TOKEN_VAL" ] && log "tg: 已加载 bot/chat, 通知开关=${TG_NOTIFY_ON_SUCCESS}" || log "tg: 未配置, 跳过通知"
 
-# ---- 远端目录确保存在 ----
+# ---- 确保远端目录存在 ----
 curl -sS -o /dev/null -X MKCOL -u "$OPENLIST_USER:$PASS" "$REMOTE_FOLDER_URL/" 2>/dev/null \
   || curl -sS -o /dev/null -X MKCOL -u "$OPENLIST_USER:$PASS" "$REMOTE_FOLDER_URL" 2>/dev/null || true
 
@@ -91,7 +96,6 @@ curl -sS -o /dev/null -X MKCOL -u "$OPENLIST_USER:$PASS" "$REMOTE_FOLDER_URL/" 2
 TS="$(TZ="$BACKUP_TZ" date +%Y%m%d_%H%M%S)"
 ARCHIVE="${BACKUP_NAME}_${TS}.tar.gz"
 LOCAL_FILE="$STAGING_DIR/$ARCHIVE"
-REMOTE_URL="${REMOTE_FOLDER_URL}/${ARCHIVE}"
 log "压缩 -> $LOCAL_FILE"
 tar --warning=no-file-changed --ignore-failed-read -czf "$LOCAL_FILE" -C "$SRC_PARENT" "$SRC_BASE"
 rc=$?
@@ -100,28 +104,54 @@ rc=$?
 SZ="$(wc -c < "$LOCAL_FILE" 2>/dev/null || echo 0)"
 log "压缩完成: $ARCHIVE ($SZ 字节)"
 
-# ---- 上传(带重试) ----
-code=000
-for attempt in $(seq 1 "$MAX_RETRY"); do
-  rm -f /tmp/olbackup_resp.txt /tmp/olbackup_err.txt
-  code="$(curl -sS -X PUT -T "$LOCAL_FILE" -u "$OPENLIST_USER:$PASS" \
-    -w '%{http_code}' -o /tmp/olbackup_resp.txt "$REMOTE_URL" 2>/tmp/olbackup_err.txt)" || code=000
-  log "上传尝试 $attempt/$MAX_RETRY: HTTP $code"
-  case "$code" in 200|201|204) break ;; esac
-  sleep $((attempt*5))
-done
-case "$code" in
-  200|201|204) log "上传成功" ;;
-  *) die "上传失败 HTTP=$code resp=$(head -c 200 /tmp/olbackup_resp.txt 2>/dev/null) err=$(head -c 200 /tmp/olbackup_err.txt 2>/dev/null)" ;;
-esac
-
-# ---- 清理本地旧归档 ----
-if [ -n "${KEEP_LOCAL_DAYS:-}" ] && [ "${KEEP_LOCAL_DAYS:-0}" != "0" ]; then
-  find "$STAGING_DIR" -maxdepth 1 -type f -name "${BACKUP_NAME}_*.tar.gz" -mtime +"$KEEP_LOCAL_DAYS" -delete 2>/dev/null \
-    && log "清理 ${KEEP_LOCAL_DAYS} 天前本地归档"
+# ---- 分卷(若需要) ----
+N_PARTS=1
+if [ "${SPLIT_SIZE:-0}" -gt 0 ] && [ "$SZ" -gt "${SPLIT_SIZE:-0}" ]; then
+  log "归档 ${SZ}B > SPLIT_SIZE ${SPLIT_SIZE}B, 分卷上传"
+  split -b "$SPLIT_SIZE" -d -a 3 "$LOCAL_FILE" "${LOCAL_FILE}."
+  N_PARTS=$(ls "${LOCAL_FILE}."* 2>/dev/null | wc -l)
+  log "分卷完成: ${N_PARTS} 片"
 fi
 
-# ---- 清理远端旧备份(按文件名内嵌日期, BACKUP_TZ 时区) ----
+# ---- 上传 ----
+upload_one() {
+  local f="$1" url="$2" c=000 a
+  for a in $(seq 1 "$MAX_RETRY"); do
+    rm -f /tmp/olbackup_resp.txt /tmp/olbackup_err.txt
+    c="$(curl -sS -X PUT -T "$f" -u "$OPENLIST_USER:$PASS" \
+      -w '%{http_code}' -o /tmp/olbackup_resp.txt "$url" 2>/tmp/olbackup_err.txt)" || c=000
+    case "$c" in 200|201|204) break ;; esac
+    log "  上传尝试 $a/$MAX_RETRY: HTTP $c"
+    sleep $((a*5))
+  done
+  echo "$c"
+}
+
+if [ "$N_PARTS" -eq 1 ]; then
+  code="$(upload_one "$LOCAL_FILE" "$REMOTE_FOLDER_URL/$ARCHIVE")"
+  case "$code" in 200|201|204) log "上传成功: $ARCHIVE (单片)" ;;
+    *) die "上传失败 HTTP=$code resp=$(head -c 200 /tmp/olbackup_resp.txt 2>/dev/null)" ;; esac
+else
+  pidx=0
+  for part in "${LOCAL_FILE}."*; do
+    pidx=$((pidx+1))
+    pname="$(basename "$part")"
+    code="$(upload_one "$part" "$REMOTE_FOLDER_URL/$pname")"
+    case "$code" in
+      200|201|204) log "上传分片 $pidx/$N_PARTS: $pname OK" ;;
+      *) die "上传分片 $pidx/$N_PARTS 失败 HTTP=$code resp=$(head -c 200 /tmp/olbackup_resp.txt 2>/dev/null)" ;;
+    esac
+  done
+  log "全部分片上传完成: $N_PARTS 片"
+fi
+
+# ---- 清理本地旧归档(含分片) ----
+if [ -n "${KEEP_LOCAL_DAYS:-}" ] && [ "${KEEP_LOCAL_DAYS:-0}" != "0" ]; then
+  find "$STAGING_DIR" -maxdepth 1 -type f \( -name "${BACKUP_NAME}_*.tar.gz" -o -name "${BACKUP_NAME}_*.tar.gz.*" \) -mtime +"$KEEP_LOCAL_DAYS" -delete 2>/dev/null
+  log "清理 ${KEEP_LOCAL_DAYS} 天前本地归档(含分片)"
+fi
+
+# ---- 清理远端旧备份(按日期前缀, 含分片) ----
 remote_retention() {
   [ -z "${KEEP_REMOTE_DAYS:-}" ] && return 0
   [ "${KEEP_REMOTE_DAYS:-0}" = "0" ] && return 0
@@ -132,7 +162,7 @@ remote_retention() {
   [ -s /tmp/olbackup_list.txt ] || return 0
   while IFS= read -r href; do
     name="$(basename "$href")"
-    [[ "$name" =~ ^${BACKUP_NAME}_([0-9]{8})_[0-9]{6}\.tar\.gz$ ]] || continue
+    [[ "$name" =~ ^${BACKUP_NAME}_([0-9]{8})_[0-9]{6}\.tar\.gz(\.[a-z0-9]+)?$ ]] || continue
     d="${BASH_REMATCH[1]}"
     if [[ "$d" < "$cutoff" ]]; then
       log "删除远端旧备份 $name ($d < $cutoff)"
@@ -142,5 +172,5 @@ remote_retention() {
 }
 remote_retention
 
-log "完成"
+log "完成: $ARCHIVE ($SZ 字节, $N_PARTS 片)"
 tg_notify "完成" "" true

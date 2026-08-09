@@ -1,12 +1,13 @@
 # data_bak
 
 本机 `/data` 每日自动备份到 OpenList(UC 网盘)，失败/成功时向 Telegram 推送通知。
+归档超过分片阈值时自动切片上传，绕过 Cloudflare 请求体大小限制。
 设计为「一处配置、多机复用」：每台机器只改 `openlist-backup.conf` 与 `.secrets/`，脚本与 cron 通用。
 
 ## 目录布局
 ```
 data_bak/
-├── openlist-backup.sh            # 备份主脚本(压缩 -> WebDAV -> TG 通知 -> 旧备份清理)  ★可入 git
+├── openlist-backup.sh            # 备份主脚本(压缩 -> 分片 -> WebDAV -> TG 通知 -> 旧备份清理)
 ├── openlist-backup.conf          # 实际配置(每机不同)                                  ★gitignore
 ├── openlist-backup.conf.example  # 配置模板                                            ★可入 git
 ├── cron.d/openlist-backup        # 定时任务定义(部署到 /etc/cron.d/)                   ★可入 git
@@ -23,13 +24,27 @@ data_bak/
 ## 备份流程
 1. `tar -czf` 将 `SOURCE_DIR`(默认 `/data`) 压缩到 `STAGING_DIR`(默认 `/data_bak/staging`)
    - staging 务必在 `SOURCE_DIR` **之外**，否则会把自己也打进包(无限递归)
-2. 上传到 `${WEBDAV_URL}/${REMOTE_FOLDER}/`（WebDAV PUT，失败重试 `MAX_RETRY` 次）
-3. 清理超期本地归档(`KEEP_LOCAL_DAYS`)与远端旧备份(`KEEP_REMOTE_DAYS`)
-4. 通过 Telegram Bot 推送结果（成功按 `TG_NOTIFY_ON_SUCCESS` 开关，失败必推）
+2. 若归档大于 `SPLIT_SIZE`(默认 90MB)，自动 `split` 切片，分片逐个上传
+3. 上传到 `${WEBDAV_URL}/${REMOTE_FOLDER}/`（WebDAV PUT，失败重试 `MAX_RETRY` 次）
+4. 清理超期本地归档(`KEEP_LOCAL_DAYS`)与远端旧备份(`KEEP_REMOTE_DAYS`)
+5. 通过 Telegram Bot 推送结果（成功按 `TG_NOTIFY_ON_SUCCESS` 开关，失败必推）
+
+## 分片与恢复
+- 归档 <= `SPLIT_SIZE` 时整包上传: `<name>.tar.gz`
+- 归档 > `SPLIT_SIZE` 时分片: `<name>.tar.gz.000` `.001` `.002` ...
+- 恢复方法:
+  ```bash
+  # 分片归档: 合并后解压
+  cat <name>_*.tar.gz.* > restored.tar.gz
+  tar xzf restored.tar.gz
+
+  # 单片归档: 直接解压
+  tar xzf <name>.tar.gz
+  ```
 
 ## 远端路径说明
 - vpsbak 用户的根路径在 OpenList 内部已限定为 `/uc/bak/vps`
-- 故脚本上传地址为 `https://openlist.miuctl.de/dav/<REMOTE_FOLDER>/<归档>.tar.gz`
+- 故脚本上传地址为 `https://openlist.miuctl.de/dav/<REMOTE_FOLDER>/<归档或分片>`
 - 真实落在 UC 网盘的 `/uc/bak/vps/<REMOTE_FOLDER>/` 下
 - `REMOTE_FOLDER` 按机器命名，如 `hostdzire-in-<your-public-ip>`，便于多机并存
 
@@ -47,10 +62,10 @@ systemctl reload cron    # cron 每分钟自动读 /etc/cron.d，reload 可即�
 # 1) 拉代码
 git clone https://github.com/GeQainZz/data_bak.git /data_bak && cd /data_bak
 
-# 2) 生成配置(只需改本机相关项)
+# 2) 生成配置
 cp openlist-backup.conf.example openlist-backup.conf
 #   重点改: REMOTE_FOLDER=<标签>-<本机IP>   BACKUP_NAME=<标签>
-#   可改: SOURCE_DIR / 保留天数 / BACKUP_TZ / TG_NOTIFY_ON_SUCCESS
+#   可改: SOURCE_DIR / 保留天数 / BACKUP_TZ / SPLIT_SIZE / TG_NOTIFY_ON_SUCCESS
 
 # 3) 写凭据(裸值, 每文件单行, 600)
 mkdir -p .secrets
@@ -77,6 +92,7 @@ tail -f /data_bak/logs/openlist-backup.log
 | 远端 | `WEBDAV_URL` | OpenList WebDAV 根 |
 | | `REMOTE_FOLDER` | 本机在网盘的子目录名(多机各异) |
 | | `BACKUP_NAME` | 归档文件名前缀 |
+| 分片 | `SPLIT_SIZE` | 单片大小(字节); 0=不分片; 默认90MB |
 | 保留 | `KEEP_LOCAL_DAYS` | 本地暂存保留天数(留空=不清理) |
 | | `KEEP_REMOTE_DAYS` | 远端旧备份保留天数(留空=不清理) |
 | | `MAX_RETRY` | 上传失败重试次数 |
@@ -96,6 +112,7 @@ tail -f /data_bak/logs/openlist-backup.log
 /data_bak/openlist-backup.sh                 # 手动跑一次
 tail -f /data_bak/logs/openlist-backup.log   # 看日志
 journalctl -t openlist-backup -f             # syslog
+git -C /data_bak pull                        # 更新脚本
 git -C /data_bak status                      # 仓库状态
 ```
 

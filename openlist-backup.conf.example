@@ -9,7 +9,7 @@ STAGING_DIR="/data_bak/staging"
 
 # ---------- 远端 OpenList ----------
 WEBDAV_URL="https://openlist.miuctl.de/dav"
-REMOTE_FOLDER="hostdzire-in-127.0.0.1"   # 改成本机: <标签>-<公网IP>
+REMOTE_FOLDER="hostdzire-in-127.0.0.1"
 BACKUP_NAME="hostdzire-in"
 
 # ---------- 保留策略 ----------
@@ -17,6 +17,11 @@ KEEP_LOCAL_DAYS=3
 KEEP_REMOTE_DAYS=30
 MAX_RETRY=3
 BACKUP_TZ="Asia/Taipei"
+
+# ---------- 分片上传 ----------
+# 单片大小(字节): 0=不分片; CF免费版限制约100MB, 90MB留余量
+# 归档超此值则自动切片分别上传, 恢复时 cat *_*.tar.gz.* > x.tar.gz 合并
+SPLIT_SIZE=94371840
 
 # ---------- OpenList 账号 ----------
 OPENLIST_USER="vpsbak"
