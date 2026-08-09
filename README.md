@@ -45,7 +45,7 @@ systemctl reload cron    # cron 每分钟自动读 /etc/cron.d，reload 可即�
 ## 部署一台新机器（5 步）
 ```bash
 # 1) 拉代码
-git clone git@github.com:GeQainZz/data_bak.git /data_bak && cd /data_bak
+git clone https://github.com/GeQainZz/data_bak.git /data_bak && cd /data_bak
 
 # 2) 生成配置(只需改本机相关项)
 cp openlist-backup.conf.example openlist-backup.conf
@@ -102,7 +102,7 @@ git -C /data_bak status                      # 仓库状态
 ## 提交到 git
 ```bash
 cd /data_bak
-git remote add origin git@github.com:GeQainZz/data_bak.git
+git remote add origin https://github.com/GeQainZz/data_bak.git
 git push -u origin main
 ```
 `.gitignore` 已排除 conf / .secrets / staging / logs，不会泄露凭据。
