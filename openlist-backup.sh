@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # OpenList 每日备份: 压缩 SOURCE_DIR -> 上传 WebDAV -> 可选 Telegram 通知
 # 配置在同目录 openlist-backup.conf; 改 conf 即可, 无需动脚本。
-# 支持自动分卷: 归档超过 SPLIT_SIZE 则切片上传, 绕过 Cloudflare 请求体限制。
+# 支持自动分卷: 归档超过 SPLIT_SIZE 则切片上传, 绕过 Cloudflare 请求体/超时限制。
 # 恢复: cat <name>_*.tar.gz.* > x.tar.gz && tar xzf x.tar.gz   (单片无需合并)
 set -uo pipefail
 
@@ -19,7 +19,7 @@ CONF="${OPENLIST_BACKUP_CONF:-$SCRIPT_DIR/openlist-backup.conf}"
 : "${OPENLIST_PASS:=}"
 : "${KEEP_LOCAL_DAYS:=3}"
 : "${KEEP_REMOTE_DAYS:=30}"
-: "${MAX_RETRY:=3}"
+: "${MAX_RETRY:=5}"
 : "${BACKUP_TZ:=Asia/Taipei}"
 : "${TG_BOT_TOKEN_FILE:=}"
 : "${TG_CHAT_ID_FILE:=}"
@@ -27,8 +27,10 @@ CONF="${OPENLIST_BACKUP_CONF:-$SCRIPT_DIR/openlist-backup.conf}"
 : "${TG_CHAT_ID:=}"
 : "${TG_NOTIFY_ON_SUCCESS:=true}"
 : "${LOGDIR:=$SCRIPT_DIR/logs}"
-# 单片大小(字节): 0=不分片; CF 免费版约100MB, 留余量设90MB
-: "${SPLIT_SIZE:=94371840}"
+# 单片大小(字节): CF免费版源站响应超时100s, 10MB可在30s内传完
+: "${SPLIT_SIZE:=10485760}"
+# 单次请求超时(秒): 含连接+传输+UC后端上传
+: "${UPLOAD_TIMEOUT:=240}"
 
 mkdir -p "$STAGING_DIR" "$LOGDIR"
 
@@ -80,7 +82,7 @@ tg_notify() {
   tg_send "$msg"
 }
 
-log "src=$SOURCE_DIR remote=$REMOTE_FOLDER_URL user=$OPENLIST_USER tz=$BACKUP_TZ"
+log "src=$SOURCE_DIR remote=$REMOTE_FOLDER_URL user=$OPENLIST_USER tz=$BACKUP_TZ split=${SPLIT_SIZE}B"
 
 # ---- 凭据 ----
 PASS="${OPENLIST_PASS:-$(resolve_file "$OPENLIST_PASS_FILE")}"
@@ -110,19 +112,33 @@ if [ "${SPLIT_SIZE:-0}" -gt 0 ] && [ "$SZ" -gt "${SPLIT_SIZE:-0}" ]; then
   log "归档 ${SZ}B > SPLIT_SIZE ${SPLIT_SIZE}B, 分卷上传"
   split -b "$SPLIT_SIZE" -d -a 3 "$LOCAL_FILE" "${LOCAL_FILE}."
   N_PARTS=$(ls "${LOCAL_FILE}."* 2>/dev/null | wc -l)
-  log "分卷完成: ${N_PARTS} 片"
+  log "分卷完成: ${N_PARTS} 片 (单片 ${SPLIT_SIZE}B)"
 fi
 
 # ---- 上传 ----
+# 远端删除(清锁): 失败/423时先用 DELETE 清掉半成品再重试
+webdav_delete() {
+  curl -sS -o /dev/null -X DELETE -u "$OPENLIST_USER:$PASS" "$1" 2>/dev/null || true
+}
+
 upload_one() {
   local f="$1" url="$2" c=000 a
   for a in $(seq 1 "$MAX_RETRY"); do
     rm -f /tmp/olbackup_resp.txt /tmp/olbackup_err.txt
-    c="$(curl -sS -X PUT -T "$f" -u "$OPENLIST_USER:$PASS" \
+    c="$(curl -sS --max-time "$UPLOAD_TIMEOUT" --connect-timeout 30 \
+      --expect100-timeout 30 -X PUT -T "$f" -u "$OPENLIST_USER:$PASS" \
       -w '%{http_code}' -o /tmp/olbackup_resp.txt "$url" 2>/tmp/olbackup_err.txt)" || c=000
     case "$c" in 200|201|204) break ;; esac
     log "  上传尝试 $a/$MAX_RETRY: HTTP $c"
-    sleep $((a*5))
+    # 000(连接超时) 或 423(锁定): 先删远端半成品破锁, 再等退避后重试
+    case "$c" in 000|423|500|502|504)
+      webdav_delete "$url"
+      sleep $((a*10))
+      ;;
+    *)
+      sleep $((a*5))
+      ;;
+    esac
   done
   echo "$c"
 }
@@ -136,9 +152,10 @@ else
   for part in "${LOCAL_FILE}."*; do
     pidx=$((pidx+1))
     pname="$(basename "$part")"
+    psz=$(wc -c < "$part")
     code="$(upload_one "$part" "$REMOTE_FOLDER_URL/$pname")"
     case "$code" in
-      200|201|204) log "上传分片 $pidx/$N_PARTS: $pname OK" ;;
+      200|201|204) log "上传分片 $pidx/$N_PARTS: $pname OK (${psz}B)" ;;
       *) die "上传分片 $pidx/$N_PARTS 失败 HTTP=$code resp=$(head -c 200 /tmp/olbackup_resp.txt 2>/dev/null)" ;;
     esac
   done
