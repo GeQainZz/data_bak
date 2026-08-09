@@ -102,7 +102,7 @@ git -C /data_bak status                      # 仓库状态
 ## 提交到 git
 ```bash
 cd /data_bak
-git remote add origin <your-repo-url>
+git remote add origin git@github.com:GeQainZz/data_bak.git
 git push -u origin main
 ```
 `.gitignore` 已排除 conf / .secrets / staging / logs，不会泄露凭据。
