@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # OpenList 每日备份: 压缩 SOURCE_DIR -> 上传 WebDAV -> 可选 Telegram 通知
 # 配置在同目录 openlist-backup.conf; 改 conf 即可, 无需动脚本。
-# 支持自动分卷: 归档超过 SPLIT_SIZE 则切片上传, 绕过 Cloudflare 请求体/超时限制。
+# 支持自动分卷: 归档超过 SPLIT_SIZE(>0) 则切片上传, 绕过 Cloudflare 请求体/超时限制。
 # 恢复: cat <name>_*.tar.gz.* > x.tar.gz && tar xzf x.tar.gz   (单片无需合并)
 set -uo pipefail
 
@@ -27,10 +27,12 @@ CONF="${OPENLIST_BACKUP_CONF:-$SCRIPT_DIR/openlist-backup.conf}"
 : "${TG_CHAT_ID:=}"
 : "${TG_NOTIFY_ON_SUCCESS:=true}"
 : "${LOGDIR:=$SCRIPT_DIR/logs}"
-# 单片大小(字节): CF免费版源站响应超时100s, 10MB可在30s内传完
+# 单片大小(字节): 0=不分片(默认)
 : "${SPLIT_SIZE:=0}"
-# 单次请求超时(秒): 含连接+传输+UC后端上传
-: "${UPLOAD_TIMEOUT:=240}"
+# 最低上传速度(字节/秒): 超时据此和文件大小动态计算, 确保大文件不被掐
+: "${MIN_UPLOAD_BPS:=500000}"
+# 连接超时(秒)
+: "${CONNECT_TIMEOUT:=30}"
 
 mkdir -p "$STAGING_DIR" "$LOGDIR"
 
@@ -116,29 +118,47 @@ if [ "${SPLIT_SIZE:-0}" -gt 0 ] && [ "$SZ" -gt "${SPLIT_SIZE:-0}" ]; then
 fi
 
 # ---- 上传 ----
-# 远端删除(清锁): 失败/423时先用 DELETE 清掉半成品再重试
+
+# 检查远端文件是否存在且大小匹配(PROPFIND), 返回 0=匹配, 1=不存在/大小不符
+webdav_check() {
+  local url="$1" expect_sz="$2"
+  local resp sz
+  resp=$(curl -sS --max-time 30 -X PROPFIND -H 'Depth: 0' -u "$OPENLIST_USER:$PASS" "$url" 2>/dev/null) || return 1
+  sz=$(echo "$resp" | grep -oE '<D:getcontentlength>[0-9]+' | grep -oE '[0-9]+' | head -1)
+  [ -n "$sz" ] && [ "$sz" = "$expect_sz" ] && return 0
+  return 1
+}
+
+# 远端删除(清锁)
 webdav_delete() {
   curl -sS -o /dev/null -X DELETE -u "$OPENLIST_USER:$PASS" "$1" 2>/dev/null || true
 }
 
+# 上传单个文件: upload_one <local_path> <remote_url>
+# 返回最终 http code (200/201/204=成功)
 upload_one() {
-  local f="$1" url="$2" c=000 a
+  local f="$1" url="$2" c=000 a f_sz eff_timeout
+  f_sz=$(wc -c < "$f" 2>/dev/null || echo 0)
+  # 动态超时: 基于文件大小和最低上传速度计算, 至少 120s
+  eff_timeout=$(( f_sz / MIN_UPLOAD_BPS + 120 ))
+  [ "$eff_timeout" -lt 120 ] && eff_timeout=120
   for a in $(seq 1 "$MAX_RETRY"); do
     rm -f /tmp/olbackup_resp.txt /tmp/olbackup_err.txt
-    c="$(curl -sS --max-time "$UPLOAD_TIMEOUT" --connect-timeout 30 \
-      --expect100-timeout 30 -X PUT -T "$f" -u "$OPENLIST_USER:$PASS" \
+    c="$(curl -sS --max-time "$eff_timeout" --connect-timeout "$CONNECT_TIMEOUT" \
+      --expect100-timeout 60 -X PUT -T "$f" -u "$OPENLIST_USER:$PASS" \
       -w '%{http_code}' -o /tmp/olbackup_resp.txt "$url" 2>/tmp/olbackup_err.txt)" || c=000
     case "$c" in 200|201|204) break ;; esac
-    log "  上传尝试 $a/$MAX_RETRY: HTTP $c"
-    # 000(连接超时) 或 423(锁定): 先删远端半成品破锁, 再等退避后重试
-    case "$c" in 000|423|500|502|504)
-      webdav_delete "$url"
-      sleep $((a*10))
-      ;;
-    *)
-      sleep $((a*5))
-      ;;
-    esac
+    log "  上传尝试 $a/$MAX_RETRY: HTTP $c (timeout=${eff_timeout}s, file=${f_sz}B)"
+    # 000=连接超时: 可能已传完但没收到响应, 先查远端
+    if [ "$c" = "000" ]; then
+      if webdav_check "$url" "$f_sz"; then
+        log "  curl 超时但远端文件已存在且大小匹配, 判定成功"
+        c=201; break
+      fi
+    fi
+    # 423=锁定: 先删远端半成品破锁
+    case "$c" in 423|500|502|504) webdav_delete "$url" ;; esac
+    sleep $((a*10))
   done
   echo "$c"
 }
